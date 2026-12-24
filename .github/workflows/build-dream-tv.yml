@@ -1,4 +1,4 @@
-name: Build Dream Tv
+name: Build Dream TV
 
 on:
   push:
@@ -14,18 +14,26 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      # Depoda yalnızca zip varsa derlemeden önce açılır.
+      # Depoda zip varsa her zaman ondaki güncel kod derlenir.
       - name: Zip dosyasını aç
         run: |
-          if [ ! -f settings.gradle.kts ]; then
-            ZIP=$(find . -maxdepth 1 -iname '*.zip' | head -n 1)
-            if [ -z "$ZIP" ]; then echo "::error::Depoda proje dosyaları veya zip yok"; exit 1; fi
+          COUNT=$(find . -maxdepth 1 -iname '*.zip' | wc -l)
+          if [ "$COUNT" -gt 1 ]; then
+            echo "::error::Depoda birden fazla zip var. Yalnızca DreamTv.zip kalsın."; exit 1
+          fi
+          if [ "$COUNT" -eq 1 ]; then
+            ZIP=$(find . -maxdepth 1 -iname '*.zip')
             TMP=$(mktemp -d)
             unzip -q "$ZIP" -d "$TMP"
             SETTINGS=$(find "$TMP" -name settings.gradle.kts | head -n 1)
             if [ -z "$SETTINGS" ]; then echo "::error::Zip içinde settings.gradle.kts yok"; exit 1; fi
+            rm -rf app settings.gradle.kts
             cp -r "$(dirname "$SETTINGS")"/. .
+            echo "Kullanılan zip: $ZIP"
+          elif [ ! -f settings.gradle.kts ]; then
+            echo "::error::Depoda proje dosyaları veya zip yok"; exit 1
           fi
+          grep -h 'versionName' app/build.gradle.kts
 
       - uses: actions/setup-java@v5
         with:
@@ -68,7 +76,20 @@ jobs:
       - name: assembleDebug
         run: |
           gradle wrapper --gradle-version 8.7
-          ./gradlew assembleDebug --stacktrace
+          set -o pipefail
+          ./gradlew assembleDebug --stacktrace 2>&1 | tee build.log
+
+      - name: Hata özeti
+        if: failure()
+        run: |
+          if [ -f build.log ]; then
+            {
+              echo '### Derleme hataları'
+              echo '```'
+              grep -E -A6 '^e: |What went wrong' build.log | head -n 60
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - uses: actions/upload-artifact@v6
         with:
