@@ -1,1 +1,77 @@
+name: Build Dream TV
 
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      # Depoda yalnızca zip varsa derlemeden önce açılır.
+      - name: Zip dosyasını aç
+        run: |
+          if [ ! -f settings.gradle.kts ]; then
+            ZIP=$(find . -maxdepth 1 -iname '*.zip' | head -n 1)
+            if [ -z "$ZIP" ]; then echo "::error::Depoda proje dosyaları veya zip yok"; exit 1; fi
+            TMP=$(mktemp -d)
+            unzip -q "$ZIP" -d "$TMP"
+            SETTINGS=$(find "$TMP" -name settings.gradle.kts | head -n 1)
+            if [ -z "$SETTINGS" ]; then echo "::error::Zip içinde settings.gradle.kts yok"; exit 1; fi
+            cp -r "$(dirname "$SETTINGS")"/. .
+          fi
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: '8.7'
+
+      - name: Android SDK 34
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0"
+
+      # Build için zorunlu iki dosya; depoda yoksa burada üretilir.
+      - name: gradle.properties ve TV banner
+        run: |
+          if [ ! -f gradle.properties ]; then
+          cat > gradle.properties <<'PROPS'
+          android.useAndroidX=true
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          PROPS
+          fi
+          mkdir -p app/src/main/res/drawable
+          if [ ! -f app/src/main/res/drawable/tv_banner.xml ] && [ ! -f app/src/main/res/drawable/tv_banner.png ]; then
+          cat > app/src/main/res/drawable/tv_banner.xml <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="320dp" android:height="180dp"
+              android:viewportWidth="320" android:viewportHeight="180">
+              <path android:fillColor="#FF0D1B3E" android:pathData="M0,0h320v180h-320z" />
+              <path android:fillColor="#FF29B6F6" android:pathData="M95,45h130v90h-130z" />
+              <path android:fillColor="#FFFFFFFF" android:pathData="M140,65L190,90L140,115z" />
+          </vector>
+          XML
+          fi
+
+      - name: assembleDebug
+        run: |
+          gradle wrapper --gradle-version 8.7
+          ./gradlew assembleDebug --stacktrace
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: DreamTV-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
